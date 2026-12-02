@@ -8,6 +8,15 @@ from .analysis import (
     credit_rate_bound,
     independent_collision_expected_from_groups,
 )
+from .dynamic import (
+    DynamicConfig,
+    DynamicCycleProposal,
+    DynamicRunResult,
+    DynamicState,
+    DynamicSwitchSimulator,
+    run_dynamic_stimulus,
+)
+from .fairness import BoundedFairness, bounded_service_counts
 from .fiber import (
     FiberArbiter,
     FixedPriority,
@@ -40,10 +49,16 @@ from .simulator import (
 __all__ = [
     "AllocationResult",
     "ArrivalEvent",
+    "BoundedFairness",
     "Comparison",
     "CreditReturnEvent",
     "CycleProposal",
     "DepartureEvent",
+    "DynamicConfig",
+    "DynamicCycleProposal",
+    "DynamicRunResult",
+    "DynamicState",
+    "DynamicSwitchSimulator",
     "FiberArbiter",
     "FiniteIndexSpace",
     "FixedPriority",
@@ -61,12 +76,14 @@ __all__ = [
     "SwitchSimulator",
     "SwitchState",
     "assert_safe",
+    "bounded_service_counts",
     "compare_credit_rate",
     "compare_random_selection",
     "credit_rate_bound",
     "independent_collision_expected_from_groups",
     "input_first_separable_allocation",
     "replay",
+    "run_dynamic_stimulus",
     "run_scenario",
     "seeded_uniform_stimulus",
     "sep_if",

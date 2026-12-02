@@ -129,6 +129,7 @@ class CycleProposal:
     blocked: tuple[Flit, ...]
     visible_credit_returns: tuple[CreditReturnEvent, ...]
     delivered: tuple[Flit, ...]
+    queued_candidates: frozenset[QueueKey]
     candidates: frozenset[QueueKey]
     intermediate: frozenset[QueueKey]
     grants: frozenset[QueueKey]
@@ -184,6 +185,7 @@ class SwitchSimulator:
             else:
                 blocked.append(flit)
 
+        queued_candidates = frozenset(q for q, items in queues.items() if items)
         candidates = frozenset(
             q for q, items in queues.items()
             if items and credits[(q[1], q[2])] > 0
@@ -192,7 +194,7 @@ class SwitchSimulator:
         grants = self.output_arbiter.select(intermediate, state.output_arbiter_state)
         return CycleProposal(
             state, offered_tuple, tuple(admitted), tuple(blocked), visible_returns,
-            delivered, candidates, intermediate, grants,
+            delivered, queued_candidates, candidates, intermediate, grants,
         )
 
     def commit(self, proposal: CycleProposal) -> "SwitchSimulator":

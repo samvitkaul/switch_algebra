@@ -25,6 +25,8 @@ class Flit:
     source: int
     destination: int
     vc: int
+    packet_id: Hashable | None = None
+    tail: bool = True
 
     @property
     def queue_key(self) -> QueueKey:
@@ -33,6 +35,10 @@ class Flit:
     @property
     def downstream_vc(self) -> VCKey:
         return (self.destination, self.vc)
+
+    @property
+    def packet_key(self) -> tuple[int, Hashable]:
+        return (self.source, self.packet_id if self.packet_id is not None else self.flit_id)
 
 
 @dataclass(frozen=True, order=True)
@@ -117,6 +123,7 @@ class SwitchState:
     arrivals: tuple[ArrivalEvent, ...] = ()
     departures: tuple[DepartureEvent, ...] = ()
     credit_returns: tuple[CreditReturnEvent, ...] = ()
+    ownership: Mapping[VCKey, tuple[int, Hashable] | None] = None  # type: ignore[assignment]
 
 
 @dataclass(frozen=True)
@@ -129,6 +136,8 @@ class CycleProposal:
     blocked: tuple[Flit, ...]
     visible_credit_returns: tuple[CreditReturnEvent, ...]
     delivered: tuple[Flit, ...]
+    ownership_acquired: tuple[tuple[VCKey, tuple[int, Hashable]], ...]
+    ownership_released: tuple[tuple[VCKey, tuple[int, Hashable]], ...]
     queued_candidates: frozenset[QueueKey]
     candidates: frozenset[QueueKey]
     intermediate: frozenset[QueueKey]
@@ -161,6 +170,7 @@ class SwitchSimulator:
                 0, queues, credits,
                 self.input_arbiter.initial_state(seed),
                 self.output_arbiter.initial_state(seed),
+                ownership={(d, v): None for d in config.ports for v in config.vcs},
             )
         self.state = state
 
@@ -189,12 +199,31 @@ class SwitchSimulator:
         candidates = frozenset(
             q for q, items in queues.items()
             if items and credits[(q[1], q[2])] > 0
+            and (state.ownership[(q[1], q[2])] is None
+                 or state.ownership[(q[1], q[2])] == items[0].packet_key)
         )
         intermediate = self.input_arbiter.select(candidates, state.input_arbiter_state)
         grants = self.output_arbiter.select(intermediate, state.output_arbiter_state)
         return CycleProposal(
-            state, offered_tuple, tuple(admitted), tuple(blocked), visible_returns,
-            delivered, queued_candidates, candidates, intermediate, grants,
+            base_state=state,
+            offered=offered_tuple,
+            admitted=tuple(admitted),
+            blocked=tuple(blocked),
+            visible_credit_returns=visible_returns,
+            delivered=delivered,
+            ownership_acquired=tuple(
+                (q[1:3], queues[q][0].packet_key)
+                for q in sorted(grants) if not queues[q][0].tail
+            ),
+            ownership_released=tuple(
+                (q[1:3], queues[q][0].packet_key)
+                for q in sorted(grants)
+                if queues[q][0].tail and state.ownership[(q[1], q[2])] is not None
+            ),
+            queued_candidates=queued_candidates,
+            candidates=candidates,
+            intermediate=intermediate,
+            grants=grants,
         )
 
     def commit(self, proposal: CycleProposal) -> "SwitchSimulator":
@@ -209,6 +238,7 @@ class SwitchSimulator:
         departures = [e for e in state.departures if e.visible_at > state.cycle]
         credit_returns = [e for e in state.credit_returns if e.visible_at > state.cycle]
         effective_credits = dict(state.credits)
+        ownership = dict(state.ownership)
         for event in proposal.visible_credit_returns:
             effective_credits[event.downstream_vc] += 1
 
@@ -222,6 +252,10 @@ class SwitchSimulator:
             if effective_credits[downstream_vc] <= 0:
                 raise ValueError("grant consumes unavailable credit")
             effective_credits[downstream_vc] -= 1
+            if head.tail:
+                ownership[downstream_vc] = None
+            else:
+                ownership[downstream_vc] = head.packet_key
             credit_returns.append(CreditReturnEvent(
                 state.cycle + self.config.credit_delay, downstream_vc,
             ))
@@ -240,6 +274,7 @@ class SwitchSimulator:
             self.input_arbiter.commit(proposal.grants, state.input_arbiter_state),
             self.output_arbiter.commit(proposal.grants, state.output_arbiter_state),
             tuple(sorted(arrivals)), tuple(sorted(departures)), tuple(sorted(credit_returns)),
+            ownership,
         )
         return SwitchSimulator(
             self.config,
@@ -273,3 +308,5 @@ class SwitchSimulator:
                 raise ValueError("flit endpoint is outside the port space")
             if flit.vc not in known_vcs or (flit.source, flit.destination) not in connected:
                 raise ValueError("flit is not legal under the static connectivity/VC map")
+            if not flit.tail and flit.packet_id is None:
+                raise ValueError("non-tail flits require an explicit packet_id")

@@ -16,4 +16,6 @@ def assert_safe(result: RunResult) -> None:
             seen_ids.add(flit.flit_id)
         for queue in trace.grants:
             assert queue in config.queue_keys
+        assert len(trace.ownership_acquired) <= len(trace.grants)
+        assert len(trace.ownership_released) <= len(trace.grants)
     assert result.delivered_count <= result.admitted_count

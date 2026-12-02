@@ -12,3 +12,14 @@ Read docs/scope.md, docs/specification.md, docs/cycle_semantics.md and docs/veri
 - No proprietary examples, data, source code or architecture information; this repository is public.
 - Preserve exploratory notes, counterexamples and limitations. Add tests for every bug fix. Do not claim tests passed unless actually executed.
 - Prefer straightforward implementations before optimization. Later optimized backends must agree with reference traces under identical semantics.
+
+## Development environment and checks
+
+- Use the micromamba environment defined by `requirements.yaml`:
+  `micromamba create -f requirements.yaml` and `micromamba activate sadev`.
+- Run the test suite with `make test`. The Makefile invokes tools through
+  `micromamba run -n sadev`, so activation is optional when using the targets.
+- Run the full quality checks with `make check`: Ruff, Pyright, and a coverage
+  run of the pytest suite followed by a coverage report.
+- When development dependencies change, update `requirements.yaml` and keep
+  the Makefile commands runnable in the `sadev` environment.

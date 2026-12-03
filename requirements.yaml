@@ -9,5 +9,7 @@ dependencies:
   - coverage
   - ruff
   - pyright
+  - jupyterlab
+  - matplotlib
   - pip:
       - -e .

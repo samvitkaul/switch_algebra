@@ -374,6 +374,7 @@ __all__ = [
     "StaticVC",
     "arbitrate",
     "complete",
+    "credit_check",
     "credits",
     "delay",
     "describe",

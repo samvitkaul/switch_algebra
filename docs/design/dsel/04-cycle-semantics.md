@@ -1,0 +1,9 @@
+# Cycle semantics: preserve Phase 1
+
+The pipeline expression describes logical dependencies, not flit movement through each allocation stage. Existing evaluate/commit is authoritative for parity. At cycle t apply due arrivals, returns and (dynamic) reservation events to the evaluation view. Admit offers using visible queue occupancy before same-cycle dequeue; offers appear at t+1. SA selects eligible heads using visible credits and ownership/reservations. No speculative allocation or VA-to-SA bypass. Commit dequeues exactly the head, consumes credit, updates policy states and schedules departure t+D and credit return t+L. Require L>=D>=1. Static identity assignment does not bypass ownership checks. Ownership is acquired on committed non-tail grant and released on committed tail grant.
+
+Dynamic VA nominates compatible available downstream VCs; committed VA grant schedules reservation visibility at t+R, R>=1. Queue and resource pending semantics must be preserved; separately investigate visible-reservation exclusivity issue in 00-baseline. New allocations do not participate in same-cycle SA. Reservations are released on committed tail grant, not tail credit.
+
+Example static: offer f at 0, SA grant at 1, with D=2 and L=3 delivery at 3, reusable credit at 4. Dynamic: offer f at 0, VA grant at 1, R=2 makes reservation visible at 3, earliest SA at 3, D=1 delivers at 4, L=4 returns credit at 7. These are derived expected traces under no contention, not new measured results.
+
+Do not insert generic cycle contexts or delay queues in the DSEL. The fixed arrival delay maps to existing semantics, dynamic delay to reservation_delay, final delay to departure_delay. Feedback specifies credit capacity and grant-relative return latency, not additional latency after departure. Delay placement that cannot be represented must fail. No additional commit path. Keep current state/event ordering, trace objects and logical delays intact.

@@ -1,0 +1,331 @@
+\documentclass[11pt]{article}
+
+\usepackage[a4paper,margin=1in]{geometry}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[colorlinks=true,allcolors=blue]{hyperref}
+
+\newcommand{\Fin}{\mathbf{Fin}}
+\newcommand{\Set}{\mathbf{Set}}
+\newcommand{\Pow}{\mathcal{P}}
+\newcommand{\q}{\mathsf{q}}
+\newcommand{\res}{\mathsf{res}}
+\newcommand{\Sel}{\mathsf{Sel}}
+\newcommand{\Commit}{\mathsf{Commit}}
+\newcommand{\sepif}{\mathsf{sepif}}
+\newcommand{\eval}{\mathsf{eval}}
+
+\title{\textbf{Switch Algebra}:\ A Semantic Foundation for Composable Network Models}
+\author{Working paper --- project design draft}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Switch performance models are often written as a collection of local rules:
+which queue may request, which output may accept, when a credit becomes visible,
+and when a packet may release a resource.  The rules are individually simple,
+but their composition is where correctness and reuse become difficult.  This
+paper presents the design perspective behind \emph{switch algebra}: represent
+finite port, virtual-channel, queue, and resource spaces explicitly; express
+allocation as composition of resource-indexed fiber operators; and separate
+pure selection from committed state transition.  The resulting finite-set
+algebra is small enough for exhaustive and property-based verification, yet
+structured enough to serve as a semantic baseline for hierarchical network
+composition.  We describe the implemented unicast reference model and its
+restricted architecture language, explain the categorical intuition without
+claiming a general categorical compiler, and outline a path from one switch to
+a typed algebra of networks with feedback, hierarchy, and eventually
+multicast.
+\end{abstract}
+
+\section{Why an algebra for switches?}
+
+A switch is a useful boundary object for architecture research.  It exposes
+the essential tensions of a network model in a compact form: several queues
+contend for input and output resources, virtual channels constrain legal
+transfers, credits make capacity a temporal property, and packet ownership
+couples successive cycles.  At the same time, a switch is small enough that
+one can enumerate all request masks for small instances and compare an
+implementation against an independent oracle.
+
+The practical problem is that a simulator API tends to make the switch look
+like an opaque state machine.  That obscures the structure that should be
+reused when the model grows into a fabric, a hierarchy, or a network of
+different components.  The project therefore starts with a semantic core:
+finite spaces, sparse relations, resource maps, local arbitration, and a
+cycle transition contract.  Python is only the reference notation.  The
+intended artifact is the algebra of interfaces and transitions, not a
+particular implementation language.
+
+The central design constraints are:
+
+\begin{enumerate}
+  \item allocation is safe and work-conserving within each declared fiber;
+  \item selection is pure and cannot mutate policy, queue, credit, or ownership
+        state;
+  \item effects occur only through an explicit committed proposal;
+  \item external offers, initial state, policy order, and seeds are replayable;
+  \item unsupported semantics are rejected rather than silently approximated.
+\end{enumerate}
+
+These constraints make the model reviewable by both architecture engineers
+and semanticists.  They also expose a useful boundary: the algebra describes
+what may be selected and how state evolves, while traffic generation and
+performance measurement remain external experiment concerns.
+
+\section{The finite allocation algebra}
+
+\subsection{Spaces, relations, and queues}
+
+Let $P$ be a finite port space and $V$ a finite virtual-channel space.  A
+sparse physical relation $C \subseteq P \times P$ determines the legal
+source--destination pairs.  The input queue space is
+\[
+  U = \{(s,d,v) \mid (s,d) \in C,\ v \in V\},
+\]
+and the downstream resource space is $W=P\times V$.  A queue is a FIFO
+indexed by an element of $U$; a credit is associated with an element of $W$.
+The explicit relation matters: a forbidden pair is absent, rather than an
+ordinary pair that happens to be empty.
+
+Dynamic virtual-channel resolution introduces a compatibility relation
+$T\subseteq V\times V$.  Its candidate space is
+\[
+  E_{\mathrm{VA}} =
+  \{(s,d,v,w) \mid (s,d,v)\in U,\ (v,w)\in T\}.
+\]
+The two projections
+\[
+  \ell_{\mathrm{VA}}(s,d,v,w)=(s,d,v), \qquad
+  r_{\mathrm{VA}}(s,d,v,w)=(d,w)
+\]
+make the two contention dimensions explicit.  Switch allocation uses the
+same pattern with projections to source and destination resources.  This
+uniformity is the first algebraic payoff: static and dynamic resolution differ
+in eligibility and state, but share the same resource discipline.
+
+\subsection{Fiber operators}
+
+For a finite candidate set $E$ and resource map $f:E\to R$, the fiber at $r$
+is $f^{-1}(r)$.  A fiber operator
+\[
+  \alpha_f : \Pow(E) \times \Sigma \longrightarrow \Pow(E)\times\Sigma
+\]
+selects at most one active candidate per fiber and selects one whenever the
+fiber contains an active candidate.  Here $\Sigma$ is policy state.  A fixed
+priority policy, a round-robin policy, and a seeded random policy are distinct
+implementations of the same interface.  Their order and initial state are
+part of the semantic input; they are not incidental properties of a Python
+container.
+
+For maps $\ell:E\to A$ and $r:E\to B$, input-first separable allocation is
+\[
+  \sepif(\ell,r) = \alpha_r \mathbin{\circ} \alpha_\ell.
+\]
+The intermediate result is intentionally observable in the reference trace.
+Because each stage only removes candidates, the final set obeys both resource
+constraints and is work-conserving within each stage's fibers.  It is not a
+maximum matching.  For example, with requests
+\[
+  \{(0,0),(0,1),(1,0)\},
+\]
+if both inputs prefer output $0$, input-first arbitration can produce one
+grant even though two grants are feasible.  This is a semantic counterexample,
+not an implementation defect: changing the allocator to a maximum matcher
+would change the modeled architecture.
+
+\section{Time is part of the meaning}
+
+An allocation result is not yet a transfer.  The reference transition is
+factored as
+\[
+  S_t \xrightarrow{\ \eval(X_t)\ } \Pi_t
+  \xrightarrow{\ \Commit\ } S_{t+1},
+\]
+where $S_t$ is immutable start-of-cycle state, $X_t$ is the external offer
+and visible-event input, and $\Pi_t$ is a proposal containing candidates,
+intermediate nominations, final grants, admissions, blocks, and event deltas.
+Evaluation reads a snapshot.  Commitment dequeues the exact selected head,
+consumes credit, updates policy state, acquires or releases packet ownership,
+and schedules delayed events.
+
+An offer admitted at cycle $t$ becomes visible to allocation at $t+1$.  A
+committed grant consumes a credit immediately; a departure and credit return
+are visible after their configured logical delays.  Dynamic reservations have
+their own visibility delay.  A visible reservation occupies its downstream
+resource even if credit starvation prevents a later service grant.  This
+distinction between eligibility, reservation, ownership, and transfer is
+essential for resource exclusivity.
+
+The temporal contract prevents a common class of accidental semantics: a
+function call that both chooses a winner and advances a round-robin pointer,
+or a same-cycle event that becomes visible merely because a later method was
+called.  It also gives a direct replay criterion: equal initial state, equal
+external offers, equal policy state, and equal seeds must produce equal
+proposals and final states.
+
+\section{A restricted architecture language}
+
+The DSEL is deliberately not a general categorical language or compiler.  It
+is an immutable, typed front end for a small grammar that lowers into the
+existing static and dynamic reference simulators.  A typical static term is
+schematically
+\[
+\begin{split}
+  \mathsf{feedback}(B,L)\bigl(&\mathsf{ingress}(Q, D_Q)
+  \mathbin{;} \mathsf{delay}(1); \mathsf{staticVC}(v) \\
+  &;\mathsf{creditCheck}(d,w);\mathsf{sepif}(s,d);
+  \mathsf{delay}(D);\mathsf{egress}(P)\bigr).
+\end{split}
+\]
+The dynamic form replaces static resolution with $T$ and a two-stage VA
+allocator over $(s,d,v)$ and $(d,w)$, and inserts a positive reservation
+delay.  Normalization preserves occurrence order and keeps separate policy
+state for separate operator occurrences.  Elaboration validates domains,
+keys, delays, connectivity, and policy orders before constructing one native
+backend.
+
+This design gives the engineer a compact architecture expression while
+retaining a direct correspondence with traces.  It also gives a semanticist a
+finite syntax whose denotation is inspectable: normalized structure, ordered
+spaces, sparse relations, policy descriptors, and a backend transition
+contract.  Product relations, arbitrary feedback, unsupported delay placement,
+multicast, and general parallel composition are rejected in the current
+release rather than assigned ambiguous meanings.
+
+\section{The categorical perspective}
+
+The phrase ``switch algebra'' is a design direction, not a claim that the
+current code implements category theory.  The useful perspective is to treat
+architectural components as typed open systems and composition as a semantic
+operation on interfaces.
+
+\paragraph{Objects.}
+An interface object can contain finite port spaces, VC spaces, queue indices,
+resource spaces, and event labels.  Sparse relations and projection maps are
+typed structure on those objects.  A relabeling is an isomorphism of finite
+spaces when it transports all associated orders, state, and relations.
+
+\paragraph{Morphisms.}
+A component is a transition-bearing relation from input events and start
+state to output events and next state.  Its observable behavior is a trace
+semantics, while its internal queues, credits, and arbiters are hidden state.
+Composition should connect compatible output and input interfaces, preserving
+event identity and making delay and buffering explicit.  The switch is the
+first nontrivial morphism: its two fiber operators are internal structure,
+and its ingress/egress and credit events are its boundary.
+
+\paragraph{Monoidal structure.}
+Independent components should compose in parallel by product of interfaces and
+product of states, provided their event ledgers and policies are independent.
+Sequential connection should be a typed substitution of output resources into
+input resources, not an untyped concatenation of Python objects.  The desired
+laws are associativity up to canonical relabeling and an identity component for
+transparent channels.  These laws must be tested as finite trace equalities,
+not assumed from notation.
+
+\paragraph{Feedback and delay.}
+Credit loops and pipeline links require a guarded feedback operation: every
+cycle-forming path must contain an explicit positive logical delay or storage
+boundary.  In semantic terms, delay is what makes feedback a well-defined
+causal transition rather than an instantaneous algebraic loop.  The current
+switch model already supplies the seed of this discipline through delayed
+arrivals, departures, credit returns, and reservations.
+
+The immediate research opportunity is therefore not to add abstract machinery
+for its own sake.  It is to identify the smallest typed composition operations
+whose laws are witnessed by the existing finite reference traces.
+
+\section{From one switch to a network algebra}
+
+The natural extension path is staged.
+
+\begin{enumerate}
+  \item \textbf{Typed channels and links.}  Define open channel interfaces
+    with data, credit, ownership, and timing capabilities.  A link becomes a
+    delayed event transformer with finite capacity, rather than an implicit
+    Python connection.
+  \item \textbf{Serial composition.}  Connect an egress interface to an
+    ingress interface with explicit renaming and delay.  Prove that the
+    composed trace agrees with a direct reference construction for one switch
+    followed by one link, including credit visibility.
+  \item \textbf{Parallel composition.}  Form independent products of
+    components, spaces, states, and stimuli.  Establish a decomposition law:
+    if components have disjoint resources and no cross-events, their combined
+    evaluation is the product of their evaluations.
+  \item \textbf{Routing and resource incidence.}  Generalize the switch's
+    sparse relations into route relations and typed incidence maps.  A route
+    may nominate several downstream resources over time, while the allocator
+    continues to state which resources are exclusive in a cycle.
+  \item \textbf{Hierarchical composition.}  Treat a subnetwork as a component
+    with an interface summary.  Hide internal ports and expose only boundary
+    queues, credits, and event traces.  Canonical relabeling and refinement
+    tests should show that replacing a component by an equivalent subnetwork
+    preserves boundary behavior.
+  \item \textbf{Multicast and replication.}  Only after the unicast laws are
+    stable, choose between atomic fanout and split replication.  The resource
+    constraint then becomes an incidence problem such as $Ax\leq b$, and
+    dequeue, credit, and packet-completion semantics must be specified
+    separately.  Multicast is not a free extension of unicast matching.
+  \item \textbf{Analysis and implementation refinement.}  Define compositional
+    summaries for capacity, latency, fairness, and replay.  Optimized or
+    compiled backends may then be introduced only after trace equivalence with
+    the finite reference semantics is established.
+\end{enumerate}
+
+This hierarchy suggests a useful separation of concerns.  Local allocation
+algebras decide contention.  Channel and link morphisms decide movement and
+visibility.  Network composition decides how local resources are connected.
+Experiments provide external offers and measurement windows.  No one layer
+needs to infer the semantics of another.
+
+\section{Verification as a semantic tool}
+
+The finite setting makes algebraic laws executable.  For small spaces we can
+enumerate every request mask, compare separable allocation with a direct
+implementation, and check contractivity, resource exclusivity, and work
+conservation within fibers.  Hypothesis tests extend this to sparse relations,
+credits, delays, ownership, and replay.  Metamorphic tests transport port and
+VC labels together with policy orders and random streams; equivariance is not
+claimed when numerical priority is left fixed.
+
+The appropriate oracle for separable allocation is its definition, not a
+maximum matcher.  Maximum matching is useful as a quality comparison, while
+the two-stage operator is the contract.  Likewise, a collision formula based
+on independent nominations must not be applied to a seeded arbitration policy
+whose draws are coupled by per-resource state.  These distinctions are small
+mathematical details with large consequences for architecture conclusions.
+
+\section{Current status and boundary}
+
+The repository contains a finite-set allocation algebra, static and dynamic
+unicast reference simulators, immutable DSEL terms, exact lowering parity
+tests, and a thin matched-experiment surface.  The engineer walkthrough shows
+how to construct, inspect, execute, and replay both forms using the same
+offers.  The paper's categorical vocabulary is intentionally aspirational at
+the network level: the implemented artifact is a restricted, executable
+foundation from which those abstractions can be tested.
+
+Queues, credits, packet handling, and router simulation are present only in
+the finite unicast baseline needed to define the switch semantics.  The work
+does not yet implement a full network algebra, arbitrary parallel composition,
+multicast, RTL, synthesis, physical timing, or area modeling.  Those omissions
+are part of the contract.  The next milestone is a separate design review for
+typed network interfaces and guarded composition, followed by small reference
+constructions whose traces can be compared exhaustively before any general
+framework is introduced.
+
+\section*{Acknowledgements and project documents}
+
+This draft is grounded in the repository's working documents: the scope,
+mathematical specification, cycle semantics, verification contract, and DSEL
+design notes.  They are the normative source for details that this high-level
+paper intentionally compresses.
+
+\end{document}

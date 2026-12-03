@@ -17,3 +17,12 @@ SA grant. This was confirmed by the directed regression test: otherwise a
 second queue can nominate and reserve the same resource while the first
 reservation is still live. The fix is isolated to the native dynamic
 evaluation view and preserves evaluate/commit separation.
+
+D5 acceptance-layer decision: the notebook feedback is addressed with a thin
+`switch_algebra.dsel` experiment surface (`run_matched`, `replay_matched`, and
+`summarize`). It retains the native `RunResult` and `DynamicRunResult` objects
+and exposes `grant_count`/`grant_rate` separately from
+`delivery_count`/`delivery_rate`. The helper reports finite-window counts only;
+it does not add warmup, drain, retry, packet, or metric-normalization policy.
+No property combinator or general comparison framework was added because the
+existing invariant and analysis APIs are sufficient for this milestone.

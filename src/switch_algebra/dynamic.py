@@ -167,6 +167,10 @@ class DynamicSwitchSimulator:
             event.queue for event in state.reservation_events
             if event.visible_at > state.cycle
         }
+        reserved_resources = {
+            reservation[0] for reservation in reservations.values()
+            if reservation is not None
+        }
         admitted, blocked = [], []
         for flit in offered:
             if len(queues[flit.queue_key]) < self.config.switch.queue_capacity:
@@ -181,6 +185,7 @@ class DynamicSwitchSimulator:
             for w in self.config.switch.vcs
             if (queue[2], w) in compatible
             and (queue[1], w) not in pending_resources
+            and (queue[1], w) not in reserved_resources
             and state.ownership[(queue[1], w)] is None
         )
         va_intermediate = self.va_input.select(va_requests, state.va_input_state)
